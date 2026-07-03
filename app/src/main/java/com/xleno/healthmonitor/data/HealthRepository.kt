@@ -91,15 +91,17 @@ class HealthRepository(
                 Log.d(TAG, "Response: code=${resp.code} msg=${resp.msg} dataSize=${resp.data?.size}")
 
                 val snap = resp.toSnapshot()
-                Log.d(TAG, "Snapshot: online=${snap.online} hr=${snap.heartRate} spo2=${snap.spo2} noise=${snap.noiseLevel}")
+                val ageMs = System.currentTimeMillis() - snap.timestampMs
+                Log.d(TAG, "Snapshot: online=${snap.online} hr=${snap.heartRate} spo2=${snap.spo2} noise=${snap.noiseLevel} dataAge=${ageMs}ms")
 
                 if (snap.online) {
                     _snapshot.value = snap
                     appendHistory(snap)
                     failCount = 0
                 } else {
+                    // 数据过期（设备断电）或解析为空：累计失败，3 次后标记离线
                     failCount++
-                    Log.w(TAG, "Parsed as offline, failCount=$failCount")
+                    Log.w(TAG, "Stale/empty data, failCount=$failCount (dataAge=${System.currentTimeMillis() - snap.timestampMs}ms)")
                     if (failCount >= MAX_CONSECUTIVE_FAIL) {
                         _snapshot.value = HealthSnapshot(online = false)
                     }

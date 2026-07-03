@@ -58,14 +58,22 @@ data class HealthSnapshot(
 /**
  * 把 OneNET 响应解析为 HealthSnapshot。
  * 容错: value 不是合法数字时该字段返回 null。
+ *
+ * ⚠️ 关键: online 判定基于「数据新鲜度」而非 API 是否成功返回。
+ * OneNET 的 query-device-property 返回的是设备最后一次上报的缓存值，
+ * 设备断电后 API 仍会返回历史数据（code=0 + 完整 value），因此不能
+ * 仅凭"有数据返回"就认为设备在线。这里取所有属性里最新的 time 字段，
+ * 若距当前时间超过 staleThresholdMs，则判定为离线。
+ *
+ * ESP32 上报节奏: mic 1s/次, HR ~5s/次，故 15s 阈值能可靠区分在线/离线。
  */
-fun OneNetResponse.toSnapshot(): HealthSnapshot {
+fun OneNetResponse.toSnapshot(staleThresholdMs: Long = 15_000L): HealthSnapshot {
     if (code != 0 || data == null) return HealthSnapshot(online = false)
 
     var hr: Int? = null
     var spo2: Int? = null
     var noise: Float? = null
-    var ts = System.currentTimeMillis()
+    var maxTs = 0L
 
     data.forEach { pv ->
         when (pv.identifier) {
@@ -73,15 +81,19 @@ fun OneNetResponse.toSnapshot(): HealthSnapshot {
             "spo2"        -> spo2 = pv.value.toIntOrNull()
             "noise_level" -> noise = pv.value.toFloatOrNull()
         }
-        // OneNET time 是毫秒时间戳字符串
-        pv.time.toLongOrNull()?.let { ts = it }
+        // OneNET time 是毫秒时间戳字符串；取最大的作为数据最新时间
+        pv.time.toLongOrNull()?.let { if (it > maxTs) maxTs = it }
     }
+
+    val now = System.currentTimeMillis()
+    val fresh = maxTs > 0 && (now - maxTs) <= staleThresholdMs
+    val ts = if (maxTs > 0) maxTs else now
 
     return HealthSnapshot(
         heartRate = hr,
         spo2 = spo2,
         noiseLevel = noise,
         timestampMs = ts,
-        online = hr != null || spo2 != null || noise != null,
+        online = fresh && (hr != null || spo2 != null || noise != null),
     )
 }
